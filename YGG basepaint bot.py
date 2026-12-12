@@ -3,13 +3,13 @@ import io
 import json
 import os
 import re
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -19,6 +19,7 @@ CONFIG_PATH = Path(__file__).with_name("ticket_config.json")
 PAINT_OPTIONS_PATH = Path(__file__).with_name("base_paint_options.json")
 TICKET_CONFIGS: dict[str, dict] = {}
 TICKET_CREATION_LOCKS: dict[int, asyncio.Lock] = {}
+INACTIVE_TICKET_CLOSE_AFTER = timedelta(days=3)
 TICKET_WAITING_MESSAGE = (
     "Please send photos of your payment and collateral. Thank you!"
 )
@@ -610,6 +611,74 @@ def member_can_close_ticket(
     }
     return owner_id_from_topic(channel.topic) == member.id or any(
         role.id in support_role_ids for role in member.roles
+    )
+
+
+def ticket_transcript_settings(
+    config: dict | None, ticket_system: str
+) -> tuple[bool, int | None]:
+    if ticket_system == "goup":
+        transcripts_enabled = config.get(
+            "goup_transcripts_enabled",
+            config.get("transcripts_enabled", True),
+        ) if config else True
+        transcript_channel_id = (
+            config.get("goup_transcript_channel_id") or config.get("panel_channel_id")
+            if config
+            else None
+        )
+    else:
+        transcripts_enabled = config.get("transcripts_enabled", True) if config else True
+        transcript_channel_id = (
+            config.get("transcript_channel_id") or config.get("panel_channel_id")
+            if config
+            else None
+        )
+    return (
+        transcripts_enabled,
+        int(transcript_channel_id) if transcript_channel_id else None,
+    )
+
+
+async def save_ticket_transcript(
+    channel: discord.TextChannel,
+    transcript_channel: discord.TextChannel,
+    closed_by: str,
+) -> None:
+    transcript_lines = [
+        f"Transcript for #{channel.name}",
+        f"Opened by user ID: {owner_id_from_topic(channel.topic)}",
+        closed_by,
+        "",
+    ]
+    messages = [
+        message
+        async for message in channel.history(limit=1000, oldest_first=True)
+    ]
+    for message in messages:
+        timestamp = message.created_at.astimezone(timezone.utc).isoformat()
+        transcript_lines.append(
+            f"[{timestamp}] {message.author} (ID: {message.author.id}):"
+        )
+        if message.content:
+            transcript_lines.append(message.content)
+        transcript_lines.extend(
+            f"Attachment: {attachment.url}" for attachment in message.attachments
+        )
+        for embed in message.embeds:
+            if embed.title:
+                transcript_lines.append(f"Embed title: {embed.title}")
+            if embed.description:
+                transcript_lines.append(f"Embed: {embed.description}")
+        transcript_lines.append("")
+
+    await transcript_channel.send(
+        content=f"Transcript for **#{channel.name}**.",
+        file=discord.File(
+            io.BytesIO("\n".join(transcript_lines).encode("utf-8")),
+            filename=f"transcript-{channel.name}.txt",
+        ),
+        allowed_mentions=discord.AllowedMentions.none(),
     )
 
 
@@ -1373,28 +1442,13 @@ async def close_ticket_after_confirmation(
         content="Closing this ticket. Please wait...",
         view=None,
     )
-    ticket_system = ticket_system_from_topic(channel.topic)
-    if ticket_system == "goup":
-        transcripts_enabled = config.get(
-            "goup_transcripts_enabled",
-            config.get("transcripts_enabled", True),
-        ) if config else True
-        transcript_channel_id = (
-            config.get("goup_transcript_channel_id") or config.get("panel_channel_id")
-            if config
-            else None
-        )
-    else:
-        transcripts_enabled = config.get("transcripts_enabled", True) if config else True
-        transcript_channel_id = (
-            config.get("transcript_channel_id") or config.get("panel_channel_id")
-            if config
-            else None
-        )
+    transcripts_enabled, transcript_channel_id = ticket_transcript_settings(
+        config, ticket_system_from_topic(channel.topic)
+    )
 
     if transcripts_enabled:
         transcript_channel = (
-            guild.get_channel(int(transcript_channel_id))
+            guild.get_channel(transcript_channel_id)
             if transcript_channel_id
             else None
         )
@@ -1405,52 +1459,13 @@ async def close_ticket_after_confirmation(
             )
             return
 
-        transcript_lines = [
-            f"Transcript for #{channel.name}",
-            f"Opened by user ID: {owner_id_from_topic(channel.topic)}",
-            f"Closed by user ID: {member.id}",
-            "",
-        ]
         try:
-            messages = [
-                message
-                async for message in channel.history(limit=1000, oldest_first=True)
-            ]
-        except discord.HTTPException as error:
-            await interaction.followup.send(
-                f"I couldn't read the ticket history, so I left the ticket open. Details: `{error}`",
-                ephemeral=True,
-            )
-            return
-        for message in messages:
-            timestamp = message.created_at.astimezone(timezone.utc).isoformat()
-            transcript_lines.append(
-                f"[{timestamp}] {message.author} (ID: {message.author.id}):"
-            )
-            if message.content:
-                transcript_lines.append(message.content)
-            transcript_lines.extend(
-                f"Attachment: {attachment.url}" for attachment in message.attachments
-            )
-            for embed in message.embeds:
-                if embed.title:
-                    transcript_lines.append(f"Embed title: {embed.title}")
-                if embed.description:
-                    transcript_lines.append(f"Embed: {embed.description}")
-            transcript_lines.append("")
-
-        try:
-            await transcript_channel.send(
-                content=f"Transcript for **#{channel.name}**.",
-                file=discord.File(
-                    io.BytesIO("\n".join(transcript_lines).encode("utf-8")),
-                    filename=f"transcript-{channel.name}.txt",
-                ),
-                allowed_mentions=discord.AllowedMentions.none(),
+            await save_ticket_transcript(
+                channel, transcript_channel, f"Closed by user ID: {member.id}"
             )
         except discord.HTTPException as error:
             await interaction.followup.send(
-                f"I couldn't save the transcript, so I left the ticket open. Details: `{error}`",
+                f"I couldn't read or save the transcript, so I left the ticket open. Details: `{error}`",
                 ephemeral=True,
             )
             return
@@ -1887,6 +1902,7 @@ class YGGBot(commands.Bot):
     async def setup_hook(self) -> None:
         self.add_view(TicketPanelView())
         self.add_view(TicketCloseView())
+        close_inactive_tickets.start()
         await self.tree.sync()
 
 
@@ -1897,6 +1913,99 @@ bot = YGGBot(
     intents=intents,
     allowed_mentions=discord.AllowedMentions.none(),
 )
+
+
+@tasks.loop(minutes=15)
+async def close_inactive_tickets() -> None:
+    now = datetime.now(timezone.utc)
+    for guild in bot.guilds:
+        config = TICKET_CONFIGS.get(str(guild.id))
+        category_id = config.get("category_id") if config else None
+        try:
+            category = guild.get_channel(int(category_id)) if category_id else None
+        except (TypeError, ValueError) as error:
+            print(
+                f"Couldn't check inactive tickets in server {guild.id}: "
+                f"invalid ticket category ID ({error})."
+            )
+            continue
+        if not isinstance(category, discord.CategoryChannel):
+            continue
+
+        for channel in category.text_channels:
+            owner_id = owner_id_from_topic(channel.topic)
+            if owner_id is None or base_paint_from_topic(channel.topic) is None:
+                continue
+
+            try:
+                latest_message = None
+                async for message in channel.history(limit=1):
+                    latest_message = message
+                    break
+            except discord.HTTPException as error:
+                print(
+                    f"Couldn't check inactivity for ticket #{channel.name} "
+                    f"in server {guild.id}: {error}"
+                )
+                continue
+
+            last_activity = (
+                latest_message.created_at if latest_message else channel.created_at
+            )
+            if now - last_activity < INACTIVE_TICKET_CLOSE_AFTER:
+                continue
+
+            try:
+                transcripts_enabled, transcript_channel_id = (
+                    ticket_transcript_settings(
+                        config, ticket_system_from_topic(channel.topic)
+                    )
+                )
+            except (TypeError, ValueError) as error:
+                print(
+                    f"Couldn't auto-close inactive ticket #{channel.name} "
+                    f"in server {guild.id}: invalid transcript channel ID ({error})."
+                )
+                continue
+            if transcripts_enabled:
+                transcript_channel = (
+                    guild.get_channel(transcript_channel_id)
+                    if transcript_channel_id
+                    else None
+                )
+                if not isinstance(transcript_channel, discord.TextChannel):
+                    print(
+                        f"Couldn't auto-close inactive ticket #{channel.name} "
+                        f"in server {guild.id}: transcript channel is unavailable."
+                    )
+                    continue
+                try:
+                    await save_ticket_transcript(
+                        channel,
+                        transcript_channel,
+                        "Closed automatically after 3 days of inactivity.",
+                    )
+                except discord.HTTPException as error:
+                    print(
+                        f"Couldn't save transcript for inactive ticket #{channel.name} "
+                        f"in server {guild.id}; leaving it open: {error}"
+                    )
+                    continue
+
+            try:
+                await channel.delete(
+                    reason="Ticket closed automatically after 3 days of inactivity"
+                )
+            except discord.HTTPException as error:
+                print(
+                    f"Couldn't auto-close inactive ticket #{channel.name} "
+                    f"in server {guild.id}: {error}"
+                )
+
+
+@close_inactive_tickets.before_loop
+async def before_close_inactive_tickets() -> None:
+    await bot.wait_until_ready()
 
 
 @bot.event
