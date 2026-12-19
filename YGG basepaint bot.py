@@ -2039,6 +2039,120 @@ async def on_guild_channel_delete(
 
 
 @bot.tree.command(
+    name="paint_info_commands",
+    description="View what the Base Paint bot can and cannot do.",
+)
+async def paint_info_commands(interaction: discord.Interaction) -> None:
+    overview = discord.Embed(
+        title="Base Paint Bot | Command Guide",
+        description=(
+            "A guide to the bot's STB and Go-Up ticket, paint-list, and poster tools."
+        ),
+        color=TICKET_EMBED_COLOR,
+    )
+    overview.add_field(
+        name="How members request a paint",
+        value=(
+            "Use the published ticket panel, choose STB or Go-Up and a base paint, "
+            "then provide the requested item quantity, payment, and collateral. "
+            "The bot creates a private ticket in the configured category."
+        ),
+        inline=False,
+    )
+    overview.add_field(
+        name="Ticket rules and closing",
+        value=(
+            "For STB/Go-Up requests, all items that spawn must be given to the "
+            "painter. Close a ticket with its **Close ticket** button or "
+            "`/ticket_closebp`. Tickets inactive for 3 days may be closed "
+            "automatically; a transcript is saved when transcript settings are on."
+        ),
+        inline=False,
+    )
+
+    commands_embed = discord.Embed(
+        title="Available Commands",
+        description="Use these slash commands in a server.",
+        color=TICKET_EMBED_COLOR,
+    )
+    commands_embed.add_field(
+        name="Tickets",
+        value=(
+            "`/ticket_setupbp` — Configure and publish the ticket panel "
+            "(Manage Server required).\n"
+            "`/ticket_closebp` — Request to close the current ticket; only its "
+            "opener or a configured support role can close it.\n"
+            "`/ticketbp_add` — Give a member access to the current ticket "
+            "(Manage Server or authorized painter role required)."
+        ),
+        inline=False,
+    )
+    commands_embed.add_field(
+        name="Paint list",
+        value=(
+            "`/basepaint_add` and `/ticketbp_paint_add` — Add a custom STB or "
+            "Go-Up paint.\n"
+            "`/base_paint_pause` and `/base_paint_resume` — Stop or allow new "
+            "tickets for a paint.\n"
+            "`/ticketbp_paint_edit` — Rename a custom paint.\n"
+            "`/ticketbp_paint_remove` — Remove a custom paint from the picker."
+        ),
+        inline=False,
+    )
+    commands_embed.add_field(
+        name="Posters and help",
+        value=(
+            "`/poster_submit` — Submit or replace an STB poster.\n"
+            "`/poster_go_up_submit` — Submit or replace a Go-Up poster.\n"
+            "`/paint_info_commands` — Show this guide."
+        ),
+        inline=False,
+    )
+
+    limits = discord.Embed(
+        title="Permissions and Limits",
+        color=TICKET_EMBED_COLOR,
+    )
+    limits.add_field(
+        name="Who can manage paints and posters",
+        value=(
+            "Paint-list and poster commands require **Manage Server** or the "
+            "authorized painter role. Only custom paints can be renamed or "
+            "removed; built-in paints are protected. Each system supports up "
+            "to 125 paints."
+        ),
+        inline=False,
+    )
+    limits.add_field(
+        name="What the bot does not do",
+        value=(
+            "The bot coordinates requests and records the payment/collateral "
+            "details members enter. It does **not** process payments, trade "
+            "items, or perform the painting."
+        ),
+        inline=False,
+    )
+    limits.add_field(
+        name="Operational requirements",
+        value=(
+            "Ticket setup must be completed by a server manager, and ticket "
+            "commands work in servers rather than DMs. Poster uploads must be "
+            "valid PNG, JPEG, GIF, or WebP images. Discord limits a ticket "
+            "category to 50 channels."
+        ),
+        inline=False,
+    )
+    limits.set_footer(
+        text="Command names are lowercase as required by Discord."
+    )
+
+    await interaction.response.send_message(
+        embeds=[overview, commands_embed, limits],
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(
     name="ticket_setupbp",
     description="Configure and publish the Base Indexing ticket panel.",
 )
