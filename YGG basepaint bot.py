@@ -2042,7 +2042,21 @@ async def on_guild_channel_delete(
     name="paint_info_commands",
     description="View what the Base Paint bot can and cannot do.",
 )
+@discord.app_commands.guild_only()
 async def paint_info_commands(interaction: discord.Interaction) -> None:
+    if not isinstance(interaction.user, discord.Member):
+        await interaction.response.send_message(
+            "Use this command from an authorized server account.",
+            ephemeral=True,
+        )
+        return
+    if not can_manage_ticket_paints(interaction.user):
+        await interaction.response.send_message(
+            "You need Manage Server permission or the authorized painter role to use this command.",
+            ephemeral=True,
+        )
+        return
+
     overview = discord.Embed(
         title="Base Paint Bot | Command Guide",
         description=(
@@ -2148,7 +2162,6 @@ async def paint_info_commands(interaction: discord.Interaction) -> None:
 
     await interaction.response.send_message(
         embeds=[overview, commands_embed, limits],
-        ephemeral=True,
     )
 
 
